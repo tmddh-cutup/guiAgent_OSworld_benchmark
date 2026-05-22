@@ -1,0 +1,75 @@
+# Python
+__pycache__/
+.pyc
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+
+# Virtual environments
+venv/
+env/
+ENV/
+.venv
+.env
+.env.*
+*.env
+
+# VS Code IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Cache
+.cache/
+
+# Project specific
+_tmp_gui_agent/
+*.tmp
+runs/
+outputs/
+screenshots/
+
+# Images
+*.png
+*.jpg
+*.jpeg
+
+
+# Model files (if downloaded locally)
+*.bin
+*.safetensors
+models/
+
+# Logs
+*.log
+
+# Credentials / local config
+credentials.json
+AGENTS.md
+
+# cache files / task config
+cache/
+evaluation_examples/
+trajectories/

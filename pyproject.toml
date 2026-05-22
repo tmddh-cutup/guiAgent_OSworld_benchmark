@@ -1,0 +1,19 @@
+[project]
+name = "ai-agent-urp-vlilab"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "accelerate>=1.13.0",
+    "langgraph>=0.0.20",
+    "numpy>=1.26.0",
+    "pdfplumber>=0.11.9",
+    "Pillow>=10.0.0",
+    "pyautogui>=0.9.54",
+    "qwen-vl-utils",
+    "torch>=2.11.0",
+    "torchaudio>=2.11.0",
+    "transformers>=4.40.0",
+    "torchvision>=0.26.0",
+]

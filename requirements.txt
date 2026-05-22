@@ -1,0 +1,8 @@
+torch>=2.0.0
+transformers>=4.40.0
+qwen-vl-utils
+pyautogui>=0.9.54
+Pillow>=10.0.0
+langgraph>=0.0.20
+numpy>=1.26.0
+
