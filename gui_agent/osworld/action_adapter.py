@@ -1,123 +1,82 @@
-# gui_agent/osworld/action_adapter.py
+"""내부 action dict를 OSWorld PyAutoGUI action string으로 바꾸는 파일을 만든다."""
 from __future__ import annotations
 
 from typing import Any, Dict
 
 
-def _sanitize_agent_action(agent_action: Dict[str, Any]) -> Dict[str, Any]:
-    act = str(
-        agent_action.get("action_type", agent_action.get("action", ""))
-    ).strip()
-
-    if act != "type":
-        return agent_action
-
-    text = str(agent_action.get("text", ""))
-    if text == "" and bool(agent_action.get("enter", False)):
-        return {"action_type": "press", "key": "enter"}
-
-    return agent_action
-
-
-class OSWorldActionAdapter:
+def to_osworld_pyautogui_action(action: Dict[str, Any]) -> str:
     """
-    gui_agent의 actor action -> OSWorld action schema 변환
-    실제 OSWorld 레포의 action spec에 맞춰 여기만 수정하면 된다.
+    Convert internal gui_agent action dict into an OSWorld-compatible
+    pyautogui action string.
+
+    Internal examples:
+      {"action": "click", "x": 100, "y": 200}
+      {"action": "type", "text": "hello", "enter": True}
+
+    OSWorld examples:
+      "pyautogui.click(100, 200)"
+      "pyautogui.write('hello'); pyautogui.press('enter')"
     """
+    if not isinstance(action, dict):
+        return "time.sleep(1)"
 
-    def __init__(self, verbose: bool = False):
-        self.verbose = verbose
+    act = str(action.get("action", "")).strip()
 
-    def to_env_action(self, agent_action: Dict[str, Any]) -> Dict[str, Any]:
-        if not isinstance(agent_action, dict):
-            raise TypeError(f"agent_action must be dict, got {type(agent_action)}")
+    if act == "click":
+        x = int(action.get("x", 0))
+        y = int(action.get("y", 0))
+        button = repr(str(action.get("button", "left")))
+        clicks = int(action.get("clicks", 1))
+        return f"pyautogui.click({x}, {y}, button={button}, clicks={clicks})"
 
-        agent_action = _sanitize_agent_action(agent_action)
+    if act == "double_click":
+        x = int(action.get("x", 0))
+        y = int(action.get("y", 0))
+        return f"pyautogui.doubleClick({x}, {y})"
 
-        if self.verbose:
-            print("[ACTION_ADAPTER] incoming action:", agent_action)
-            print("[ACTION_ADAPTER] incoming keys:", list(agent_action.keys()))
+    if act == "type":
+        text = repr(str(action.get("text", "")))
+        enter = bool(action.get("enter", False))
+        if enter:
+            return f"pyautogui.write({text}); pyautogui.press('enter')"
+        return f"pyautogui.write({text})"
 
-        # action / action_type 둘 다 허용
-        act = str(
-            agent_action.get("action_type", agent_action.get("action", ""))
-        ).strip()
+    if act == "press":
+        key = repr(str(action.get("key", "enter")))
+        return f"pyautogui.press({key})"
 
-        if not act:
-            raise KeyError(f"Missing action/action_type in agent_action: {agent_action}")
+    if act == "hotkey":
+        keys = action.get("keys", [])
+        if not isinstance(keys, list):
+            keys = []
+        args = ", ".join(repr(str(k)) for k in keys)
+        if not args:
+            return "time.sleep(1)"
+        return f"pyautogui.hotkey({args})"
 
-        if act == "press":
-            return {
-                "action_type": "press",
-                "key": str(agent_action.get("key", "enter"))
-            }
+    if act == "scroll":
+        clicks = int(action.get("clicks", -300))
+        return f"pyautogui.scroll({clicks})"
 
-        if act == "hotkey":
-            return {
-                "action_type": "hotkey",
-                "keys": list(agent_action.get("keys", []))
-            }
+    if act == "drag":
+        x1 = int(action.get("x1", 0))
+        y1 = int(action.get("y1", 0))
+        x2 = int(action.get("x2", x1))
+        y2 = int(action.get("y2", y1))
+        duration = float(action.get("duration", 0.25))
+        return (
+            f"pyautogui.moveTo({x1}, {y1}); "
+            f"pyautogui.dragTo({x2}, {y2}, duration={duration}, button='left')"
+        )
 
-        if act == "type":
-            return {
-                "action_type": "type",
-                "text": str(agent_action.get("text", "")),
-                "enter": bool(agent_action.get("enter", False)),
-            }
+    if act == "wait":
+        seconds = float(action.get("seconds", 1.0))
+        return f"time.sleep({seconds})"
 
-        if act == "click":
-            return {
-                "action_type": "click",
-                "x": int(agent_action["x"]),
-                "y": int(agent_action["y"]),
-                "button": str(agent_action.get("button", "left")),
-                "clicks": int(agent_action.get("clicks", 1)),
-            }
+    # Important:
+    # In OSWorld, internal done_task does not mean official success.
+    # The evaluator decides success through env reward.
+    if act in {"done_step", "done_task"}:
+        return "time.sleep(1)"
 
-        if act == "right_click":
-            return {
-                "action_type": "click",
-                "x": int(agent_action["x"]),
-                "y": int(agent_action["y"]),
-                "button": "right",
-                "clicks": 1,
-            }
-
-        if act == "double_click":
-            return {
-                "action_type": "click",
-                "x": int(agent_action["x"]),
-                "y": int(agent_action["y"]),
-                "button": "left",
-                "clicks": 2,
-            }
-
-        if act == "scroll":
-            return {
-                "action_type": "scroll",
-                "clicks": int(agent_action.get("clicks", -300)),
-            }
-
-        if act == "drag":
-            return {
-                "action_type": "drag",
-                "x1": int(agent_action["x1"]),
-                "y1": int(agent_action["y1"]),
-                "x2": int(agent_action["x2"]),
-                "y2": int(agent_action["y2"]),
-                "duration": float(agent_action.get("duration", 0.25)),
-            }
-
-        if act == "wait":
-            return {
-                "action_type": "wait",
-                "seconds": float(agent_action.get("seconds", 0.6)),
-            }
-
-        if act == "done_step":
-            return {"action_type": "done_step"}
-
-        if act == "done_task":
-            return {"action_type": "done_task"}
-
-        raise ValueError(f"Unsupported agent action: {agent_action}")
+    return "time.sleep(1)"
