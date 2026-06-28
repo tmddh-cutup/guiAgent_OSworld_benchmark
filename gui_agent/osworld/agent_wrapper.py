@@ -34,6 +34,7 @@ class GUIAgentOSWorld:
         self,
         model_name: str = "gui-agent-qwen25vl",
         observation_type: str = "screenshot",
+        action_space: str = "pyautogui",
         max_steps: int = 15,
         client_password: Optional[str] = None,
         model_path: Optional[str] = None,
@@ -42,6 +43,7 @@ class GUIAgentOSWorld:
         self.model_name = model_name
         self.observation_type = observation_type
         self.max_steps = max_steps
+        self.action_space = action_space
         self.client_password = client_password
         self.kwargs = kwargs
 
@@ -59,12 +61,12 @@ class GUIAgentOSWorld:
         self.history: List[Dict[str, Any]] = []
         self.pred_step = 0
 
-    def reset(self, _logger: Any = None) -> None:
+    def reset(self, *args: Any, _logger: Any = None, **kwargs: Any) -> None:
         self.state = None
         self.history = []
         self.pred_step = 0
 
-    def predict(self, instruction: str, obs: Dict[str, Any], **kwargs: Any) -> Tuple[str, List[str]]:
+    def predict(self, instruction: str, obs: Dict[str, Any], *args: Any, **kwargs: Any) -> Tuple[str, List[str]]:
         """
         OSWorld calls this method every step.
 
@@ -105,14 +107,14 @@ class GUIAgentOSWorld:
                     self.state["error"] = f"review_error: {type(e).__name__}: {e}"
 
         if self.state.get("error"):
-            action = "time.sleep(1)"
+            action = "pyautogui.sleep(1)"
             response = f"[ERROR] {self.state['error']}"
             return response, [action]
 
         if self.state.get("done"):
             # Do not claim OSWorld success here.
             # OSWorld evaluator will decide success.
-            action = "time.sleep(1)"
+            action = "pyautogui.sleep(1)"
             response = "[DONE_INTERNAL] gui_agent believes the task is complete."
             return response, [action]
 
@@ -121,10 +123,15 @@ class GUIAgentOSWorld:
             self.state.update(act_update)
         except Exception as e:
             self.state["error"] = f"act_error: {type(e).__name__}: {e}"
-            return self.state["error"], ["time.sleep(1)"]
+            return self.state["error"], ["pyautogui.sleep(1)"]
 
         internal_action = self.state.get("last_action", {})
         osworld_action = to_osworld_pyautogui_action(internal_action)
+
+        print("[GUIAgentOSWorld] predict called")
+        print("[GUIAgentOSWorld] instruction:", instruction)
+        print("[GUIAgentOSWorld] internal_action:", internal_action)
+        print("[GUIAgentOSWorld] osworld_action:", osworld_action)
 
         self.history.append(
             {
