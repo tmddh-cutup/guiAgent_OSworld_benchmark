@@ -12,12 +12,12 @@ class AgentConfig:
     screenshot_retries: int = 6
 
     # model
-    model_backend: str = "qwen25vl"
-    model_path: str = "Qwen/Qwen2.5-VL-7B-Instruct"
+    model_backend: str = "qwen3vl"
+    model_path: str = "Qwen/Qwen3-VL-4B-Instruct"
 
     # generation
     planner_max_new_tokens: int = 650
-    actor_max_new_tokens: int = 220
+    actor_max_new_tokens: int = 256
     reviewer_max_new_tokens: int = 180
 
     @staticmethod
