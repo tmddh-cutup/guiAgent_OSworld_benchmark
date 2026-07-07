@@ -82,6 +82,9 @@ class Qwen3VL(BaseVLM):
             clean_up_tokenization_spaces=False,
         )[0]
 
+    def generate_messages(self, messages: List[Dict[str, Any]], max_new_tokens: int = 256) -> str:
+        return self._generate_from_messages(messages, max_new_tokens=max_new_tokens)
+
     def generate(self, image_path: str, prompt: str, max_new_tokens: int = 256) -> str:
         messages = [
             {
@@ -92,7 +95,7 @@ class Qwen3VL(BaseVLM):
                 ],
             }
         ]
-        return self._generate_from_messages(messages, max_new_tokens=max_new_tokens)
+        return self.generate_messages(messages, max_new_tokens=max_new_tokens)
 
     def generate_multi(
         self,

@@ -36,3 +36,32 @@ class AgentState(TypedDict):
     env_done: bool
     env_reward: float
     env_info: dict
+
+    # OSWorld predict-wrapper state.
+    # These keys are required by graph_osworld_compare.py. LangGraph only
+    # propagates keys declared in the State schema, so omitting them causes
+    # symptoms such as review always seeing needs_review=False, env_step being
+    # reset inside actor, and screenshot/response history staying at length 1.
+    instruction: str
+    osworld_call: int
+    env_step: int
+
+    # Plan-Act OSWorld state
+    plan_step_idx: int
+    needs_review: bool
+    needs_replan: bool
+    recovery_hint: str
+    last_review_response: str
+
+    # Qwen3-style prompt history state
+    screenshot_history: List[str]
+    response_history: List[str]
+    last_response: str
+
+    # comparison-agent state
+    action_history: List[Dict[str, Any]]
+    current_plan: Dict[str, Any]
+    current_action_plan: Dict[str, Any]
+    need_replan: bool
+    force_strategy_change: bool
+    last_review_reason: str

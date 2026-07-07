@@ -202,3 +202,246 @@ MAIN TASK:
 
 IMAGE SIZE: width={img_w}, height={img_h}
 """
+
+
+OSWORLD_STEP_PLANNER_PROMPT = """You are a GUI task-level planning module for an OSWorld benchmark agent.
+You see the CURRENT SCREENSHOT, the MAIN TASK, OSWorld evaluator context, and recent action history.
+
+Your job is to generate the task-level plan steps required to complete the task. These are NOT single actions.
+Each step is a subtask-level visual/interaction state that may require multiple GUI actions.
+
+Return STRICT JSON only, no markdown:
+{{
+  "steps": [
+    {{"id": 1, "goal": "...", "expected_result": "..."}},
+    {{"id": 2, "goal": "...", "expected_result": "..."}}
+  ]
+}}
+
+Rules:
+- Generate sequential plan steps for the whole task from the current screen.
+- Each step must be verifiable from a screenshot.
+- Each step must include expected_result describing the visible state after that step is complete.
+- Do not make each step too small. A step may require repeated click/type/hotkey/scroll actions.
+- If the app/page is not open, include an early step for opening or focusing it.
+- If OSWorld evaluator context contains a target URL or file condition, plan directly for that condition.
+- Use action history to avoid re-planning toward actions that have already failed.
+- Keep the plan short: normally 3 to 7 steps.
+
+MAIN TASK:
+{task}
+
+OSWORLD CONTEXT:
+{osworld_context}
+
+RECENT ACTION HISTORY:
+{action_history}
+
+IMAGE SIZE: width={img_w}, height={img_h}
+"""
+
+OSWORLD_PLAN_STEP_REVIEWER_PROMPT = """You are a GUI review module for an OSWorld benchmark agent.
+You see the CURRENT SCREENSHOT after the previous action. If BEFORE and AFTER screenshots are provided, compare them.
+
+Review whether the current task-level plan step has been completed.
+
+Return STRICT JSON only, no markdown:
+{{
+  "main_task_done": true|false,
+  "ok": true|false,
+  "reason": "short visual reason",
+  "next_action": null OR <one action JSON>,
+  "revised_goal": null OR "better current step goal"
+}}
+
+Allowed next_action schemas:
+- press: {{"action":"press","key":"win|enter|esc|tab|space|backspace|..."}}
+- hotkey: {{"action":"hotkey","keys":["ctrl","l"]}}
+- type: {{"action":"type","text":"<string>","enter":false}}
+- click: {{"action":"click","x":<int>,"y":<int>,"button":"left|right","clicks":1}}
+- double_click: {{"action":"double_click","x":<int>,"y":<int>}}
+- scroll: {{"action":"scroll","clicks":<int>}}
+- drag: {{"action":"drag","x1":<int>,"y1":<int>,"x2":<int>,"y2":<int>,"duration":0.25}}
+- wait: {{"action":"wait","seconds":0.6}}
+- done_step: {{"action":"done_step","note":"..."}}
+- done_task: {{"action":"done_task","note":"..."}}
+
+Rules:
+- main_task_done=true only when the entire MAIN TASK is clearly satisfied on screen.
+- ok=true only when the current plan step is visually satisfied.
+- If ok=false and the previous action did not work, propose a different next_action when a specific correction is obvious.
+- If repeated attempts failed because the goal is wrong for the current screen, set revised_goal.
+- Coordinates must be screenshot pixel coordinates.
+
+MAIN TASK: {task}
+CURRENT PLAN STEP: {step_num}/{total_steps}
+CURRENT STEP GOAL: {goal}
+EXPECTED RESULT: {expected_result}
+LAST ACTION: {last_action}
+RECENT ACTION HISTORY:
+{action_history}
+IMAGE SIZE: width={img_w}, height={img_h}
+"""
+
+OSWORLD_ACT_ONLY_ACTOR_PROMPT = """
+You are an OSWorld GUI automation agent.
+
+You are running in ACT-ONLY mode.
+There is NO plan step and NO reviewer. You must choose the next executable GUI action directly from:
+- the user's task
+- the current screenshot
+- the previous action history
+
+Task:
+{task}
+
+Screenshot size:
+width={img_w}, height={img_h}
+
+Recent action history:
+{action_history}
+
+Return ONLY one valid JSON object. Do not use markdown. Do not explain.
+
+Allowed actions:
+{{"action": "click", "x": 100, "y": 200, "button": "left", "clicks": 1}}
+{{"action": "double_click", "x": 100, "y": 200}}
+{{"action": "type", "text": "text to type", "enter": false}}
+{{"action": "press", "key": "enter"}}
+{{"action": "hotkey", "keys": ["ctrl", "l"]}}
+{{"action": "scroll", "clicks": -500}}
+{{"action": "wait", "seconds": 1}}
+{{"action": "done_task"}}
+
+Rules:
+- Use screenshot pixel coordinates, not normalized coordinates.
+- Choose exactly one immediate next action.
+- Do not invent plan step numbers.
+- Before pressing Enter for a search, verify from the current screenshot/history that the intended query was actually typed.
+- If the previous action failed to change the screen, do not blindly repeat it more than twice; choose a different strategy such as focusing the address/search bar with ctrl+l.
+- If the task is visibly complete, return {{"action": "done_task"}}.
+""".strip()
+
+
+OSWORLD_PLAN_STEPS_PROMPT = """
+You are an OSWorld GUI task planner.
+
+Generate a compact plan for completing the task from the current screenshot.
+Use the recent action history only to avoid repeating known failed strategies.
+
+Task:
+{task}
+
+Screenshot size:
+width={img_w}, height={img_h}
+
+Recent action history:
+{action_history}
+
+Return ONLY valid JSON in this exact schema:
+{{
+  "steps": [
+    {{
+      "id": 1,
+      "goal": "concrete GUI subgoal",
+      "expected_result": "observable condition that proves this step is complete"
+    }}
+  ]
+}}
+
+Rules:
+- Create 2 to 6 concrete steps.
+- Each expected_result must be visible or inferable from the next screenshot.
+- Do not include recovery actions as separate plan steps unless they are necessary for the main task.
+- Do not use markdown. Do not explain.
+""".strip()
+
+
+OSWORLD_PLAN_ACT_ACTOR_PROMPT = """
+You are an OSWorld GUI automation agent.
+
+You are running in PLAN-ACT mode.
+Follow the current plan step. The reviewer, not you, advances the plan step after execution.
+Therefore, do NOT output done_step. Output only executable GUI actions or done_task.
+
+Task:
+{task}
+
+Current plan step {plan_step_num}/{plan_step_total}:
+{goal}
+
+Expected result required for this plan step:
+{expected_result}
+
+Recovery hint from previous review, if any:
+{recovery_hint}
+
+Screenshot size:
+width={img_w}, height={img_h}
+
+Recent action history:
+{action_history}
+
+Return ONLY one valid JSON object. Do not use markdown. Do not explain.
+
+Allowed actions:
+{{"action": "click", "x": 100, "y": 200, "button": "left", "clicks": 1}}
+{{"action": "double_click", "x": 100, "y": 200}}
+{{"action": "type", "text": "text to type", "enter": false}}
+{{"action": "press", "key": "enter"}}
+{{"action": "hotkey", "keys": ["ctrl", "l"]}}
+{{"action": "scroll", "clicks": -500}}
+{{"action": "wait", "seconds": 1}}
+{{"action": "done_task"}}
+
+Rules:
+- Use screenshot pixel coordinates, not normalized coordinates.
+- Choose exactly one immediate next action for the current plan step.
+- Do not mark a step complete yourself. The reviewer handles step transition.
+- Before pressing Enter for a search, verify that the intended query is actually present or has just been typed successfully.
+- If the same action recently failed, choose a different strategy.
+""".strip()
+
+
+OSWORLD_PLAN_STEP_REVIEW_PROMPT = """
+You are an OSWorld GUI plan-step reviewer.
+
+Review the current screenshot AFTER the last action was executed.
+Your job is to decide whether the ORIGINAL expected_result of the current plan step is satisfied.
+Do not mark recovery progress as step completion unless the expected_result is actually satisfied.
+
+Task:
+{task}
+
+Current plan step {plan_step_num}/{plan_step_total}:
+{goal}
+
+Expected result that MUST be satisfied:
+{expected_result}
+
+Last action:
+{last_action}
+
+Screenshot size:
+width={img_w}, height={img_h}
+
+Recent action history:
+{action_history}
+
+Return ONLY valid JSON in this exact schema:
+{{
+  "status": "step_done | needs_retry | needs_recovery | task_done",
+  "reason": "brief evidence-based reason",
+  "recovery_hint": "optional hint for the actor, empty string if not needed",
+  "override_action": null
+}}
+
+Status rules:
+- step_done: only if the expected_result is satisfied in the current screenshot.
+- needs_retry: the step is still valid, but another action is needed.
+- needs_recovery: the UI moved away from the state needed for this step, so recovery is needed before retrying.
+- task_done: the whole user task is already complete.
+
+Critical rule:
+- If the goal is to type a query and the text is not visible in the input field, status must NOT be step_done.
+""".strip()
