@@ -9,12 +9,7 @@ def _py_repr(value: Any) -> str:
 
 
 def action_to_osworld_pyautogui(action: Dict[str, Any]) -> str:
-    """
-    Convert internal JSON action to an OSWorld pyautogui action string.
-
-    This is terminal conversion only. It must not update plan_step_idx.
-    OSWorld will count every returned executable string as a trajectory step.
-    """
+    """Convert an internal JSON action to an OSWorld pyautogui action string."""
     if not isinstance(action, dict):
         return "pyautogui.sleep(1)"
 
@@ -45,7 +40,9 @@ def action_to_osworld_pyautogui(action: Dict[str, Any]) -> str:
         y = int(action.get("y", 0))
         duration = float(action.get("duration", 0.5))
         duration = max(0.0, min(duration, 10.0))
-        return f"pyautogui.dragTo({x}, {y}, duration={duration}, button='left')"
+        return (
+            f"pyautogui.dragTo({x}, {y}, duration={duration}, button='left')"
+        )
 
     if act == "type":
         text = str(action.get("text", ""))
@@ -63,11 +60,11 @@ def action_to_osworld_pyautogui(action: Dict[str, Any]) -> str:
         keys = action.get("keys", [])
         if not isinstance(keys, list):
             keys = []
-        args = ", ".join(_py_repr(str(k)) for k in keys)
+        args = ", ".join(_py_repr(str(key)) for key in keys)
         return f"pyautogui.hotkey({args})" if args else "pyautogui.sleep(1)"
 
     if act == "scroll":
-        clicks = int(action.get("clicks", -200))
+        clicks = int(action.get("clicks", -500))
         return f"pyautogui.scroll({clicks})"
 
     if act in {"wait", "sleep"}:
@@ -75,13 +72,10 @@ def action_to_osworld_pyautogui(action: Dict[str, Any]) -> str:
         seconds = max(0.0, min(seconds, 10.0))
         return f"pyautogui.sleep({seconds})"
 
-    if act in {"done_task", "done"}:
-        return "DONE"
+    if act in {"done_task", "done", "fail_task", "fail"}:
+        # OSWorld evaluator decides actual task completion outside this agent.
+        return "pyautogui.sleep(1)"
 
-    if act in {"fail_task", "fail"}:
-        return "FAIL"
-
-    # Safe fallback for unknown model output.
     return "pyautogui.sleep(1)"
 
 

@@ -14,25 +14,10 @@ from ..utils.history_policy import (
 )
 from ..vlm.base import BaseVLM
 from ..osworld.qwen3_action_parser import parse_qwen3_tool_response
-from ..osworld.qwen3_tool_prompt import build_qwen3_act_only_messages, render_single_image_prompt
-
-
-def _trim_text_list(value: Any, limit: int) -> List[str]:
-    if not isinstance(value, list):
-        return []
-    cleaned = [str(item) for item in value if item]
-    if limit <= 0:
-        return cleaned
-    return cleaned[-limit:]
-
-
-def _trim_existing_paths(value: Any, limit: int) -> List[str]:
-    if not isinstance(value, list):
-        return []
-    cleaned = [str(item) for item in value if item and os.path.exists(str(item))]
-    if limit <= 0:
-        return cleaned
-    return cleaned[-limit:]
+from ..osworld.qwen3_tool_prompt import (
+    build_qwen3_act_only_messages,
+    render_single_image_prompt,
+)
 
 
 def _call_vlm_with_qwen3_messages(
@@ -47,26 +32,34 @@ def _call_vlm_with_qwen3_messages(
     try:
         return vlm.generate_messages(messages, max_new_tokens=max_new_tokens)
     except (AttributeError, NotImplementedError):
-        return vlm.generate(screenshot_path, fallback_prompt, max_new_tokens=max_new_tokens)
+        return vlm.generate(
+            screenshot_path,
+            fallback_prompt,
+            max_new_tokens=max_new_tokens,
+        )
 
 
-def act_only_osworld(cfg: AgentConfig, vlm: BaseVLM, state: AgentState) -> Dict[str, Any]:
-    """
-    Qwen3-style true act-only node for OSWorld.
-
-    Design constraints:
-    - No planner, no reviewer, no plan_step_idx mutation.
-    - One predict call produces exactly one executable GUI action.
-    - Recent action history is preserved to reduce blind repetition.
-    - Previous screenshots and model responses are preserved only as act-only
-      context, not as plan/review state.
-    """
+def act_only_osworld(
+    cfg: AgentConfig,
+    vlm: BaseVLM,
+    state: AgentState,
+) -> Dict[str, Any]:
+    """Qwen3-style one-action OSWorld node with split history limits."""
     if state.get("done"):
         return {"done": True, "last_action": {"action": "done_task"}}
 
     limits = get_history_limits(cfg, default_action=3)
-    coordinate_type = str(getattr(cfg, "coordinate_type", "relative") or "relative")
-    max_new_tokens = int(getattr(cfg, "actor_max_new_tokens", getattr(cfg, "max_tokens", 1500)) or 1500)
+    coordinate_type = str(
+        getattr(cfg, "coordinate_type", "relative") or "relative"
+    )
+    max_new_tokens = int(
+        getattr(
+            cfg,
+            "actor_max_new_tokens",
+            getattr(cfg, "max_tokens", 1500),
+        )
+        or 1500
+    )
 
     if limits.action > 0:
         action_history_text = format_history_for_prompt(
@@ -74,7 +67,7 @@ def act_only_osworld(cfg: AgentConfig, vlm: BaseVLM, state: AgentState) -> Dict[
         )
     else:
         action_history_text = "[]"
-    
+
     previous_screenshots = trim_existing_screenshot_history(
         state.get("screenshot_history", []), limits.screenshot
     )
@@ -109,7 +102,6 @@ def act_only_osworld(cfg: AgentConfig, vlm: BaseVLM, state: AgentState) -> Dict[
     raw = ""
     low_level_instruction = ""
     error = None
-
     try:
         raw = _call_vlm_with_qwen3_messages(
             vlm,
@@ -129,7 +121,7 @@ def act_only_osworld(cfg: AgentConfig, vlm: BaseVLM, state: AgentState) -> Dict[
         if os.environ.get("ACT_ONLY_RAISE_ON_ERROR", "0") == "1":
             raise
         action = {
-            "action": "wait", 
+            "action": "wait",
             "seconds": 1.0,
             "note": "act_only_parse_or_generation_fallback",
         }
@@ -149,8 +141,7 @@ def act_only_osworld(cfg: AgentConfig, vlm: BaseVLM, state: AgentState) -> Dict[
     else:
         new_history = []
 
-    # Store screenshot/response history after the current prediction so the next
-    # predict() call can reproduce the Qwen3-style multi-turn context.
+    # Store only the configured number of previous turns for the next call.
     new_screenshot_history = trim_existing_screenshot_history(
         previous_screenshots + [state["screenshot_path"]],
         limits.screenshot,
@@ -195,6 +186,5 @@ def act_only_osworld(cfg: AgentConfig, vlm: BaseVLM, state: AgentState) -> Dict[
         "response_history": new_response_history,
         "env_step": env_step,
         "done": done,
-        "agent_done": done,
         "error": error,
     }

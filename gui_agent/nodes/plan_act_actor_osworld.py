@@ -12,31 +12,12 @@ from ..utils.history_policy import (
     trim_existing_screenshot_history,
     trim_text_history,
 )
-
 from ..vlm.base import BaseVLM
 from ..osworld.qwen3_action_parser import parse_qwen3_tool_response
 from ..osworld.qwen3_tool_prompt import (
     build_qwen3_plan_act_actor_messages,
     render_plan_act_single_image_prompt,
 )
-
-
-def _trim_text_list(value: Any, limit: int) -> List[str]:
-    if not isinstance(value, list):
-        return []
-    cleaned = [str(item) for item in value if item]
-    if limit <= 0:
-        return cleaned
-    return cleaned[-limit:]
-
-
-def _trim_existing_paths(value: Any, limit: int) -> List[str]:
-    if not isinstance(value, list):
-        return []
-    cleaned = [str(item) for item in value if item and os.path.exists(str(item))]
-    if limit <= 0:
-        return cleaned
-    return cleaned[-limit:]
 
 
 def _call_vlm_with_messages(
@@ -47,11 +28,14 @@ def _call_vlm_with_messages(
     fallback_prompt: str,
     max_new_tokens: int,
 ) -> str:
-    """Prefer Qwen3-style multi-turn message generation, fallback to single image."""
     try:
         return vlm.generate_messages(messages, max_new_tokens=max_new_tokens)
     except (AttributeError, NotImplementedError):
-        return vlm.generate(screenshot_path, fallback_prompt, max_new_tokens=max_new_tokens)
+        return vlm.generate(
+            screenshot_path,
+            fallback_prompt,
+            max_new_tokens=max_new_tokens,
+        )
 
 
 def _safe_action_from_error(reason: str) -> Dict[str, Any]:
@@ -62,35 +46,43 @@ def _safe_action_from_error(reason: str) -> Dict[str, Any]:
     }
 
 
-def plan_act_actor_osworld(cfg: AgentConfig, vlm: BaseVLM, state: AgentState) -> Dict[str, Any]:
-    """Generate one executable OSWorld action for the active plan step.
-
-    This actor now follows the same Qwen3 computer_use tool-call interface used
-    by act-only, but additionally injects the current plan step, expected result,
-    recovery hint, and structured action/review history.
-    """
+def plan_act_actor_osworld(
+    cfg: AgentConfig,
+    vlm: BaseVLM,
+    state: AgentState,
+) -> Dict[str, Any]:
+    """Generate one executable action for the active plan step."""
     if state.get("done"):
-        return {"done": True,
-                "agent_done": True,
-                "last_action": {"action": "done_task"},
-        }
+        return {"done": True, "last_action": {"action": "done_task"}}
 
     steps = state.get("steps", [])
     idx = int(state.get("plan_step_idx", 0) or 0)
     if not isinstance(steps, list) or idx >= len(steps):
-        return {"done": True,
-                "agent_done": True,
-                "last_action": {"action": "done_task", "note": "no_usable_plan_step"}}
+        return {
+            "done": True,
+            "last_action": {
+                "action": "done_task",
+                "note": "no_usable_plan_step",
+            },
+        }
 
     limits = get_history_limits(cfg, default_action=3)
-    coordinate_type = str(getattr(cfg, "coordinate_type", "relative") or "relative")
-    max_new_tokens = int(getattr(cfg, "actor_max_new_tokens", getattr(cfg, "max_tokens", 1500)) or 1500)
+    coordinate_type = str(
+        getattr(cfg, "coordinate_type", "relative") or "relative"
+    )
+    max_new_tokens = int(
+        getattr(
+            cfg,
+            "actor_max_new_tokens",
+            getattr(cfg, "max_tokens", 1500),
+        )
+        or 1500
+    )
 
     current_step = steps[idx] if isinstance(steps[idx], dict) else {}
     goal = str(current_step.get("goal", ""))
     expected_result = str(current_step.get("expected_result", goal))
 
-    # Reviewer override is allowed, but it still remains part of the same plan step.
     override_queue = state.get("override_queue", [])
     raw = ""
     low_level_instruction = ""
@@ -166,7 +158,9 @@ def plan_act_actor_osworld(cfg: AgentConfig, vlm: BaseVLM, state: AgentState) ->
             if os.environ.get("PLAN_ACT_RAISE_ON_ERROR", "0") == "1":
                 raise
             action = _safe_action_from_error(error)
-            low_level_instruction = "wait after plan-act actor generation/parsing failure"
+            low_level_instruction = (
+                "wait after plan-act actor generation/parsing failure"
+            )
 
     if not isinstance(action, dict) or "action" not in action:
         error = error or f"Invalid action object from plan-act actor: {action}"
@@ -246,6 +240,5 @@ def plan_act_actor_osworld(cfg: AgentConfig, vlm: BaseVLM, state: AgentState) ->
         "override_queue": rest,
         "needs_review": not done,
         "done": done,
-        "agent_done": done,
         "error": error,
     }

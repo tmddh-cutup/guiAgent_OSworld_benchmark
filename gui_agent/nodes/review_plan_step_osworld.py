@@ -5,35 +5,47 @@ from typing import Any, Dict
 
 from ..config import AgentConfig
 from ..state import AgentState
-from ..utils.action_history import format_history_for_prompt, update_last_history_review
+from ..utils.action_history import (
+    format_history_for_prompt,
+    update_last_history_review,
+)
 from ..utils.history_policy import get_history_limits
-
 from ..utils.json_extract import extract_json
 from ..vlm.base import BaseVLM
 from ..prompts import OSWORLD_PLAN_STEP_REVIEW_PROMPT
 
+
 _VALID_STATUS = {"step_done", "needs_retry", "needs_recovery", "task_done"}
 
 
-def _call_review_vlm(vlm: BaseVLM, state: AgentState, prompt: str, max_new_tokens: int) -> str:
-    """Use before/after screenshots when available, otherwise current screenshot only."""
+def _call_review_vlm(
+    vlm: BaseVLM,
+    state: AgentState,
+    prompt: str,
+    max_new_tokens: int,
+) -> str:
+    """Use the immediate before/after pair, not the full screenshot history."""
     before = str(state.get("prev_screenshot_path", "") or "")
     after = str(state.get("screenshot_path", "") or "")
     if before and after and os.path.exists(before) and os.path.exists(after):
         try:
-            return vlm.generate_multi(before, after, prompt, max_new_tokens=max_new_tokens)
+            return vlm.generate_multi(
+                before,
+                after,
+                prompt,
+                max_new_tokens=max_new_tokens,
+            )
         except (AttributeError, NotImplementedError):
             pass
     return vlm.generate(after, prompt, max_new_tokens=max_new_tokens)
 
 
-def review_plan_step_osworld(cfg: AgentConfig, vlm: BaseVLM, state: AgentState) -> Dict[str, Any]:
-    """Review the previous OSWorld-executed action before the next action.
-
-    In OSWorld mode, execution happens outside this graph. Therefore this node
-    must run at the beginning of the next predict() call, using the current
-    screenshot as AFTER and the previous screenshot as BEFORE when available.
-    """
+def review_plan_step_osworld(
+    cfg: AgentConfig,
+    vlm: BaseVLM,
+    state: AgentState,
+) -> Dict[str, Any]:
+    """Review the previous OSWorld-executed action on the next predict call."""
     if state.get("done") or not state.get("needs_review", False):
         if getattr(cfg, "verbose", False) or getattr(cfg, "verbose_agent", False):
             print("\n[REVIEW_PLAN_STEP_OSWORLD] skipped")
@@ -43,21 +55,13 @@ def review_plan_step_osworld(cfg: AgentConfig, vlm: BaseVLM, state: AgentState) 
     steps = state.get("steps", [])
     idx = int(state.get("plan_step_idx", 0) or 0)
     if not isinstance(steps, list) or idx >= len(steps):
-        return {"done": True,
-                "agent_done": True,
-                "needs_review": False,
-                "last_action": {
-                    "action": "done_task",
-                    "note": "review_no_remaining_plan_step",
-                },
-        }
+        return {"done": True, "needs_review": False}
 
     last_action = state.get("last_action", {})
     if not isinstance(last_action, dict) or not last_action:
         return {"needs_review": False}
-
     if last_action.get("action") == "done_task":
-        return {"done": True, "agent_done": True, "needs_review": False}
+        return {"done": True, "needs_review": False}
 
     step = steps[idx]
     goal = str(step.get("goal", ""))
@@ -69,6 +73,7 @@ def review_plan_step_osworld(cfg: AgentConfig, vlm: BaseVLM, state: AgentState) 
         if action_limit > 0
         else "[]"
     )
+
     prompt = OSWORLD_PLAN_STEP_REVIEW_PROMPT.format(
         task=state.get("task", ""),
         plan_step_num=idx + 1,
@@ -87,7 +92,11 @@ def review_plan_step_osworld(cfg: AgentConfig, vlm: BaseVLM, state: AgentState) 
         print("goal:", goal)
         print("expected:", expected_result)
         print("last_action:", last_action)
-        print("has_before_after:", bool(state.get("prev_screenshot_path")) and bool(state.get("screenshot_path")))
+        print(
+            "has_before_after:",
+            bool(state.get("prev_screenshot_path"))
+            and bool(state.get("screenshot_path")),
+        )
         print("action_history_n:", action_limit)
         print("action_history:", action_history)
 
@@ -95,7 +104,11 @@ def review_plan_step_osworld(cfg: AgentConfig, vlm: BaseVLM, state: AgentState) 
         vlm,
         state,
         prompt,
-        max_new_tokens=getattr(cfg, "reviewer_max_new_tokens", getattr(cfg, "max_tokens", 1500)),
+        max_new_tokens=getattr(
+            cfg,
+            "reviewer_max_new_tokens",
+            getattr(cfg, "max_tokens", 1500),
+        ),
     )
     verdict = extract_json(out)
     if not isinstance(verdict, dict):
@@ -104,7 +117,6 @@ def review_plan_step_osworld(cfg: AgentConfig, vlm: BaseVLM, state: AgentState) 
     status = str(verdict.get("status", "needs_retry")).strip()
     if status not in _VALID_STATUS:
         status = "needs_retry"
-
     reason = str(verdict.get("reason", "")).strip()
     recovery_hint = str(verdict.get("recovery_hint", "")).strip()
     override_action = verdict.get("override_action", None)
@@ -129,23 +141,23 @@ def review_plan_step_osworld(cfg: AgentConfig, vlm: BaseVLM, state: AgentState) 
     if status == "task_done":
         return {
             "done": True,
-            "agent_done": True,
             "needs_review": False,
-            "last_action": {"action": "done_task", "note": "review_task_done"},
+            "last_action": {
+                "action": "done_task",
+                "note": "review_task_done",
+            },
             "action_history": new_history,
             "step_fails": 0,
             "recovery_hint": "",
             "last_review_response": out,
-            "termination_reason": "review_task_done",
         }
 
     if status == "step_done":
         next_idx = idx + 1
         is_task_done = next_idx >= len(steps)
-        update = Dict[str, Any] = {
+        update: Dict[str, Any] = {
             "plan_step_idx": next_idx,
             "done": is_task_done,
-            "agent_done": is_task_done,
             "needs_review": False,
             "action_history": new_history,
             "step_fails": 0,
@@ -158,12 +170,10 @@ def review_plan_step_osworld(cfg: AgentConfig, vlm: BaseVLM, state: AgentState) 
                 "action": "done_task",
                 "note": "all_plan_steps_done",
             }
-            update["termination_reason"] = "all_plan_steps_done"
         return update
 
-    # needs_retry / needs_recovery: keep the same plan_step_idx.
     step_fails = int(state.get("step_fails", 0) or 0) + 1
-    update: Dict[str, Any] = {
+    update = {
         "plan_step_idx": idx,
         "needs_review": False,
         "action_history": new_history,
@@ -171,7 +181,6 @@ def review_plan_step_osworld(cfg: AgentConfig, vlm: BaseVLM, state: AgentState) 
         "recovery_hint": recovery_hint or reason,
         "last_review_response": out,
     }
-
     if isinstance(override_action, dict) and "action" in override_action:
         update["override_queue"] = [override_action]
 
@@ -179,5 +188,4 @@ def review_plan_step_osworld(cfg: AgentConfig, vlm: BaseVLM, state: AgentState) 
     if step_fails >= max_step_fails:
         update["needs_replan"] = True
         update["need_replan"] = True
-
     return update

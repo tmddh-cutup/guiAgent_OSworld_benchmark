@@ -37,27 +37,36 @@ def _normalize_steps(raw_steps: Any) -> List[Dict[str, Any]]:
             continue
 
         if goal:
-            steps.append({"id": sid, "goal": goal, "expected_result": expected or goal})
-
+            steps.append(
+                {
+                    "id": sid,
+                    "goal": goal,
+                    "expected_result": expected or goal,
+                }
+            )
     return steps
 
 
-def plan_steps_osworld(cfg: AgentConfig, vlm: BaseVLM, state: AgentState) -> Dict[str, Any]:
-    """Generate or regenerate task-level plan steps for PLAN-ACT mode.
-
-    Planning is called only when there is no usable plan or when review marks
-    the current plan unusable. Recent action/review history is injected so
-    replanning can avoid actions that already failed.
-    """
+def plan_steps_osworld(
+    cfg: AgentConfig,
+    vlm: BaseVLM,
+    state: AgentState,
+) -> Dict[str, Any]:
+    """Generate or regenerate task-level plan steps for PLAN-ACT mode."""
     has_steps = bool(state.get("steps"))
-    needs_replan = bool(state.get("needs_replan", False) or state.get("need_replan", False))
+    needs_replan = bool(
+        state.get("needs_replan", False) or state.get("need_replan", False)
+    )
 
     if has_steps and not needs_replan:
         if getattr(cfg, "verbose", False) or getattr(cfg, "verbose_agent", False):
             steps = state.get("steps", [])
             idx = int(state.get("plan_step_idx", 0) or 0)
             print("\n[PLAN_STEPS_OSWORLD] reuse existing plan")
-            print(f"plan_step={idx + 1 if steps else 0}/{len(steps) if isinstance(steps, list) else 0}")
+            print(
+                f"plan_step={idx + 1 if steps else 0}/"
+                f"{len(steps) if isinstance(steps, list) else 0}"
+            )
             if isinstance(steps, list) and 0 <= idx < len(steps):
                 print("current goal:", steps[idx].get("goal", ""))
         return {}
@@ -85,7 +94,11 @@ def plan_steps_osworld(cfg: AgentConfig, vlm: BaseVLM, state: AgentState) -> Dic
     out = vlm.generate(
         state["screenshot_path"],
         prompt,
-        max_new_tokens=getattr(cfg, "planner_max_new_tokens", getattr(cfg, "max_tokens", 1500)),
+        max_new_tokens=getattr(
+            cfg,
+            "planner_max_new_tokens",
+            getattr(cfg, "max_tokens", 1500),
+        ),
     )
     data = extract_json(out)
     steps = _normalize_steps(data.get("steps", [])) if isinstance(data, dict) else []
@@ -94,9 +107,9 @@ def plan_steps_osworld(cfg: AgentConfig, vlm: BaseVLM, state: AgentState) -> Dic
 
     if getattr(cfg, "verbose", False) or getattr(cfg, "verbose_agent", False):
         print(f"[PLAN_STEPS_OSWORLD] generated {len(steps)} plan steps")
-        for i, s in enumerate(steps, start=1):
-            print(f"  {i}. {s.get('goal')}")
-            print(f"     expected: {s.get('expected_result')}")
+        for i, step in enumerate(steps, start=1):
+            print(f"  {i}. {step.get('goal')}")
+            print(f"     expected: {step.get('expected_result')}")
 
     return {
         "steps": steps,
@@ -108,7 +121,6 @@ def plan_steps_osworld(cfg: AgentConfig, vlm: BaseVLM, state: AgentState) -> Dic
         "needs_replan": False,
         "need_replan": False,
         "done": False,
-        "agent_done": "False",
         "error": None,
         "last_plan_response": out,
     }
