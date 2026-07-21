@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
-from typing import Any, Dict, List, Tuple
+from typing import Any, List
 
 
 @dataclass(frozen=True)
@@ -53,56 +53,3 @@ def trim_existing_screenshot_history(value: Any, limit: int) -> List[str]:
         if item and os.path.exists(str(item))
     ]
     return cleaned[-limit:]
-
-
-def is_wait_action(action: Any) -> bool:
-    return isinstance(action, dict) and str(action.get("action", "")).lower() in {
-        "wait",
-        "sleep",
-    }
-
-
-def is_fallback_wait(action: Any) -> bool:
-    if not is_wait_action(action):
-        return False
-    note = str(action.get("note", "") or "").lower()
-    fallback_tokens = (
-        "fallback",
-        "parse",
-        "generation",
-        "inference",
-        "exception",
-        "error",
-    )
-    return any(token in note for token in fallback_tokens)
-
-
-def apply_wait_streak_guard(
-    action: Dict[str, Any],
-    *,
-    current_streak: int,
-    limit: int,
-    ignore_fallbacks: bool = True,
-) -> Tuple[Dict[str, Any], int, bool]:
-    """
-    Convert the Nth consecutive clean wait into done_task.
-
-    The Nth sleep itself is not executed; it is replaced by the OSWorld DONE
-    sentinel downstream. Non-wait actions reset the streak. Fallback waits can
-    be excluded to avoid treating temporary VLM/parser failures as completion.
-    """
-    if not is_wait_action(action):
-        return action, 0, False
-
-    if ignore_fallbacks and is_fallback_wait(action):
-        return action, 0, False
-
-    new_streak = max(0, int(current_streak)) + 1
-    if limit > 0 and new_streak >= int(limit):
-        done_action = {
-            "action": "done_task",
-            "note": f"auto_stop_after_{new_streak}_consecutive_waits",
-        }
-        return done_action, new_streak, True
-
-    return action, new_streak, False
