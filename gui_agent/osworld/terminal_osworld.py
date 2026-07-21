@@ -25,7 +25,10 @@ def action_to_osworld_pyautogui(action: Dict[str, Any]) -> str:
         y = int(action.get("y", 0))
         button = str(action.get("button", "left"))
         clicks = int(action.get("clicks", 1))
-        return f"pyautogui.click({x}, {y}, button={_py_repr(button)}, clicks={clicks})"
+        return (
+            f"pyautogui.click({x}, {y}, "
+            f"button={_py_repr(button)}, clicks={clicks})"
+        )
 
     if act == "double_click":
         x = int(action.get("x", 0))
@@ -64,17 +67,19 @@ def action_to_osworld_pyautogui(action: Dict[str, Any]) -> str:
         return f"pyautogui.hotkey({args})" if args else "pyautogui.sleep(1)"
 
     if act == "scroll":
-        clicks = int(action.get("clicks", -500))
+        clicks = int(action.get("clicks", -200))
         return f"pyautogui.scroll({clicks})"
 
-    if act == "wait":
+    if act in {"wait", "sleep"}:
         seconds = float(action.get("seconds", 1))
         seconds = max(0.0, min(seconds, 10.0))
         return f"pyautogui.sleep({seconds})"
 
-    if act == "done_task":
-        # OSWorld evaluator decides actual task completion outside this agent.
-        return "pyautogui.sleep(1)"
+    if act in {"done_task", "done"}:
+        return "DONE"
+
+    if act in {"fail_task", "fail"}:
+        return "FAIL"
 
     # Safe fallback for unknown model output.
     return "pyautogui.sleep(1)"

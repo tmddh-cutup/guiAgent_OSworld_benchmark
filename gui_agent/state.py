@@ -11,6 +11,7 @@ class AgentState(TypedDict):
 
     steps: List[Dict[str, Any]]
     step_idx: int
+    plan_step_idx: int
 
     # Single-writer: ONLY act node writes last_action
     last_action: Dict[str, Any]
@@ -27,15 +28,17 @@ class AgentState(TypedDict):
     agent_done: bool
     need_final_check: bool
     error: Optional[str]
+
     replan_count: int
     max_replans: int
+
     action_repeat_key: str
     action_repeat_count: int
 
     # OSWorld state
     env_done: bool
     env_reward: float
-    env_info: dict
+    env_info: Dict[str, Any]
 
     # OSWorld predict-wrapper state.
     # These keys are required by graph_osworld_compare.py. LangGraph only
@@ -65,3 +68,7 @@ class AgentState(TypedDict):
     need_replan: bool
     force_strategy_change: bool
     last_review_reason: str
+
+    # Consecutive clean wait actions and the reason for terminal conversion.
+    wait_streak: int
+    termination_reason: str

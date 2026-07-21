@@ -1,6 +1,12 @@
 import os
 from dataclasses import dataclass
 
+def _env_bool(name: str, default: bool) -> bool:
+    raw = os.getenv(name)
+    if raw is None:
+        return default
+    return raw.strip().lower() in {"1", "true", "yes", "y", "on"}
+
 @dataclass
 class AgentConfig:
     tmp_dir: str = "./_tmp_gui_agent"
@@ -20,8 +26,22 @@ class AgentConfig:
     actor_max_new_tokens: int = 256
     reviewer_max_new_tokens: int = 220
 
-    # prompt history
-    history_n: int = 4
+    # Legacy prompt-history option. Kept for backward compatibility with
+    # existing OSWorld commands that still pass --history_n.
+    history_n: int = 3
+
+    # Split history limits. The current screenshot is always supplied in
+    # addition to screenshot_history_n previous screenshots.
+    action_history_n: int = 3
+    screenshot_history_n: int = 1
+    response_history_n: int = 1
+
+    # Stop a completed/stalled task from consuming every remaining max_step.
+    # Only clean model-generated waits are counted by default. Parser/model
+    # error fallback waits are ignored so temporary inference failures do not
+    # incorrectly terminate an otherwise unfinished task.
+    wait_streak_limit: int = 3
+    wait_streak_ignore_fallbacks: bool = True
 
     # Qwen3-style act-only prompt options
     coordinate_type: str = "relative"  # "relative" uses 1000x1000 virtual coordinates
@@ -32,13 +52,40 @@ class AgentConfig:
     @staticmethod
     def from_env() -> "AgentConfig":
         cfg = AgentConfig()
+
         cfg.tmp_dir = os.getenv("TMP_DIR", cfg.tmp_dir)
         cfg.max_iters = int(os.getenv("MAX_ITERS", cfg.max_iters))
         cfg.max_step_fails = int(os.getenv("MAX_STEP_FAILS", cfg.max_step_fails))
         cfg.verbose = bool(int(os.getenv("VERBOSE", "1")))
         cfg.allow_truncated = bool(int(os.getenv("ALLOW_TRUNCATED", "0")))
         cfg.screenshot_retries = int(os.getenv("SCREENSHOT_RETRIES", cfg.screenshot_retries))
-        cfg.history_n = int(os.getenv("HISTORY_N", cfg.history_n))
+
+        legacy_history_raw = os.getenv("HISTORY_N")
+        if legacy_history_raw is not None:
+            cfg.history_n = int(legacy_history_raw)
+        
+        # ACTION_HISTORY_N falls back to an explicitly supplied HISTORY_N so
+        # old commands retain their intended action-history length.
+        action_history_default = (
+            cfg.history_n if legacy_history_raw is not None else cfg.action_history_n
+        )
+        cfg.action_history_n = int(
+            os.getenv("ACTION_HISTORY_N", action_history_default)
+        )
+        cfg.screenshot_history_n = int(
+            os.getenv("SCREENSHOT_HISTORY_N", cfg.screenshot_history_n)
+        )
+        cfg.response_history_n = int(
+            os.getenv("RESPONSE_HISTORY_N", cfg.response_history_n)
+        )
+
+        cfg.wait_streak_limit = int(
+            os.getenv("WAIT_STREAK_LIMIT", cfg.wait_streak_limit)
+        )
+        cfg.wait_streak_ignore_fallbacks = _env_bool(
+            "WAIT_STREAK_IGNORE_FALLBACKS", cfg.wait_streak_ignore_fallbacks
+        )
+
         cfg.coordinate_type = os.getenv("COORDINATE_TYPE", cfg.coordinate_type)
         cfg.max_tokens = int(os.getenv("MAX_TOKENS", cfg.max_tokens))
         cfg.temperature = float(os.getenv("TEMPERATURE", cfg.temperature))

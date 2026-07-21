@@ -23,6 +23,8 @@ from gui_agent.osworld.terminal_osworld import (
     action_debug_string,
     action_to_osworld_pyautogui,
 )
+
+from gui_agent.utils.history_policy import apply_wait_streak_guard
 from gui_agent.vlm.factory import load_vlm
 
 
@@ -87,19 +89,19 @@ def _to_bool(value: Any, default: bool = False) -> bool:
 def _to_int(value: Any, default: int) -> int:
     try:
         if value is None:
-            return default
+            return int(default)
         return int(value)
     except Exception:
-        return default
+        return int(default)
 
 
 def _to_float(value: Any, default: float) -> float:
     try:
         if value is None:
-            return default
+            return float(default)
         return float(value)
     except Exception:
-        return default
+        return float(default)
 
 
 def _obs_to_screenshot_path(obs: Any, tmp_dir: str) -> Tuple[str, int, int]:
@@ -183,6 +185,44 @@ def _build_cfg(args: Any) -> Any:
         or os.path.join(".", "results", "_multi_gui_agent_tmp")
     )
 
+    history_arg = _get_arg(args, "history_n", None)
+    legacy_history = _to_int(history_arg, getattr(cfg, "history_n", 3))
+
+    action_history_arg = _get_arg(args, "action_history_n", None)
+    if action_history_arg is None and history_arg is not None:
+        # Preserve old --history_n behavior for textual action history only.
+        action_history_n = legacy_history
+    else:
+        action_history_n = _to_int(
+            action_history_arg,
+            getattr(cfg, "action_history_n", legacy_history),
+        )
+
+    screenshot_history_n = _to_int(
+        _get_arg(args, "screenshot_history_n", None),
+        getattr(cfg, "screenshot_history_n", 1),
+    )
+    response_history_n = _to_int(
+        _get_arg(args, "response_history_n", None),
+        getattr(cfg, "response_history_n", 1),
+    )
+    wait_streak_limit = _to_int(
+        _get_arg(args, "wait_streak_limit", None),
+        getattr(cfg, "wait_streak_limit", 3),
+    )
+    wait_streak_ignore_fallbacks = _to_bool(
+        _get_arg(args, "wait_streak_ignore_fallbacks", None),
+        bool(getattr(cfg, "wait_streak_ignore_fallbacks", True)),
+    )
+
+    verbose = _to_bool(
+        _get_arg(args, "verbose_agent", os.getenv("VERBOSE_AGENT", None)),
+        _to_bool(
+            os.getenv("VERBOSE", None),
+            bool(getattr(cfg, "verbose", True)),
+        ),
+    )
+
     overrides = {
         "model": model_name,
         "model_name": model_name,
@@ -190,22 +230,26 @@ def _build_cfg(args: Any) -> Any:
         "model_path": model_path,
         "action_space": _get_arg(args, "action_space", "pyautogui"),
         "observation_type": _get_arg(args, "observation_type", "screenshot"),
-        "max_step_fails": _to_int(_get_arg(args, "max_step_fails", None), 3),
-        "history_n": _to_int(_get_arg(args, "history_n", None), 6),
+        "max_step_fails": _to_int(
+            _get_arg(args, "max_step_fails", None),
+            getattr(cfg, "max_step_fails", 3),
+        ),
+
+        "history_n": legacy_history,
+        "action_history_n": max(0, action_history_n),
+        "screenshot_history_n": max(0, screenshot_history_n),
+        "response_history_n": max(0, response_history_n),
+        "wait_streak_limit": max(0, wait_streak_limit),
+        "wait_streak_ignore_fallbacks": wait_streak_ignore_fallbacks,
+
         "coordinate_type": _get_arg(args, "coordinate_type", "relative"),
         "api_backend": _get_arg(args, "api_backend", "dashscope"),
         "enable_thinking": _to_bool(_get_arg(args, "enable_thinking", None), False),
         "thinking_budget": _to_int(_get_arg(args, "thinking_budget", None), 8192),
         "agent_tmp_dir": agent_tmp_dir,
         "tmp_dir": agent_tmp_dir,
-        "verbose_agent": _to_bool(
-            _get_arg(args, "verbose_agent", os.getenv("VERBOSE_AGENT", None)),
-            _to_bool(os.getenv("VERBOSE", None), bool(getattr(cfg, "verbose", True))),
-        ),
-        "verbose": _to_bool(
-            _get_arg(args, "verbose_agent", os.getenv("VERBOSE_AGENT", None)),
-            _to_bool(os.getenv("VERBOSE", None), bool(getattr(cfg, "verbose", True))),
-        ),
+        "verbose_agent": verbose,
+        "verbose": verbose,
         "temperature": _to_float(_get_arg(args, "temperature", None), 0.0),
         "top_p": _to_float(_get_arg(args, "top_p", None), 0.9),
         "max_tokens": max_tokens,
@@ -228,6 +272,7 @@ def _initial_state() -> Dict[str, Any]:
         "task": "",
         "instruction": "",
         "screenshot_path": "",
+        "prev_screenshot_path": "",
         "img_w": 0,
         "img_h": 0,
 
@@ -252,6 +297,10 @@ def _initial_state() -> Dict[str, Any]:
         "screenshot_history": [],
         "response_history": [],
         "last_response": "",
+
+        "wait_streak": 0,
+        "termination_reason": "",
+
         "done": False,
         "agent_done": False,
         "error": None,
@@ -294,6 +343,9 @@ class _BaseGUIAgentOSWorld:
         self.call_count = 0
         self.state = _initial_state()
 
+    def _is_terminal(self) -> bool:
+        return bool(self.state.get("done") or self.state.get("agent_done"))
+
     def _update_observation(self, instruction: str, obs: Any) -> None:
         previous_screenshot_path = str(self.state.get("screenshot_path", "") or "")
         screenshot_path, img_w, img_h = _obs_to_screenshot_path(obs, self.tmp_dir)
@@ -327,14 +379,48 @@ class _BaseGUIAgentOSWorld:
         else:
             self.state["error"] = f"Graph returned non-dict state: {type(out)}"
 
-        action = self.state.get("last_action") or {"action": "wait", "seconds": 1}
+        action = self.state.get("last_action") or {"action": "wait", "seconds": 1, "note": "empty_last_action_fallback",}
+
+        if not isinstance(action, dict):
+            action = {
+                "action": "wait",
+                "seconds": 1,
+                "note": "invalid_last_action_fallback",
+            }
+
+        # A reviewer/actor terminal decision must be translated to OSWorld's
+        # DONE sentinel, regardless of any stale previous action in state.
+        if self._is_terminal():
+            action = {
+                "action": "done_task",
+                "note": self.state.get("termination_reason") or "agent_done",
+            }
+            self.state["wait_streak"] = 0
+        else:
+            action, wait_streak, triggered = apply_wait_streak_guard(
+                action,
+                current_streak=int(self.state.get("wait_streak", 0) or 0),
+                limit=int(getattr(self.cfg, "wait_streak_limit", 3) or 0),
+                ignore_fallbacks=bool(
+                    getattr(self.cfg, "wait_streak_ignore_fallbacks", True)
+                ),
+            )
+            self.state["wait_streak"] = wait_streak
+            if triggered:
+                self.state["done"] = True
+                self.state["agent_done"] = True
+                self.state["termination_reason"] = "wait_streak_limit"
+
+        self.state["last_action"] = action
 
         try:
             osworld_action = action_to_osworld_pyautogui(action)
             debug = action_debug_string(action)
         except Exception as e:
             self.state["error"] = f"{type(e).__name__}: {e}"
-            action = {"action": "wait", "seconds": 1}
+            action = {"action": "wait", "seconds": 1, "note": "terminal_conversion_fallback",}
+            
+            self.state["last_action"] = action
             osworld_action = action_to_osworld_pyautogui(action)
             debug = action_debug_string(action)
 
@@ -354,6 +440,10 @@ class _BaseGUIAgentOSWorld:
             f"needs_review={self.state.get('needs_review')}, "
             f"needs_replan={self.state.get('needs_replan') or self.state.get('need_replan')}, "
             f"action_history_n={len(self.state.get('action_history', []) or [])}, "
+            f"screenshot_history_n={len(self.state.get('screenshot_history', []) or [])}, "
+            f"response_history_n={len(self.state.get('response_history', []) or [])}, "
+            f"wait_streak={self.state.get('wait_streak')}, "
+            f"termination_reason={self.state.get('termination_reason')!r}, "
             f"current_goal={current_goal!r}, "
             f"internal_action={action}, "
             f"osworld_action={osworld_action}, "
@@ -375,6 +465,19 @@ class GUIAgentActOnlyOSWorld(_BaseGUIAgentOSWorld):
 
     def predict(self, instruction: str, obs: Any) -> Tuple[str, list[str]]:
         self.call_count += 1
+
+        # Normally OSWorld exits immediately after receiving DONE. This sticky
+        # branch protects custom runners that call predict once more.
+        if self._is_terminal():
+            return self._finalize_predict(
+                {
+                    "last_action": {
+                        "action": "done_task",
+                        "note": self.state.get("termination_reason") or "sticky_done",
+                    }
+                }
+            )
+
         self._update_observation(instruction, obs)
 
         # act_only must not use plan/review state.
@@ -409,6 +512,17 @@ class GUIAgentPlanActOSWorld(_BaseGUIAgentOSWorld):
 
     def predict(self, instruction: str, obs: Any) -> Tuple[str, list[str]]:
         self.call_count += 1
+
+        if self._is_terminal():
+            return self._finalize_predict(
+                {
+                    "last_action": {
+                        "action": "done_task",
+                        "note": self.state.get("termination_reason") or "sticky_done",
+                    }
+                }
+            )
+
         self._update_observation(instruction, obs)
 
         self.state.setdefault("steps", [])
@@ -425,10 +539,9 @@ class GUIAgentPlanActOSWorld(_BaseGUIAgentOSWorld):
         # producing the next action. This is what makes the loop Plan -> Act ->
         # OSWorld execute -> Review(previous) -> Act rather than blind Act repetition.
         previous_action = self.state.get("last_action") or {}
-        if previous_action and previous_action.get("action") != "done_task":
-            self.state["needs_review"] = True
-        else:
-            self.state["needs_review"] = False
+        self.state["needs_review"] = bool(
+            previous_action and previous_action.get("action") != "done_task"
+        )
 
         out = self.graph.invoke(
             self.state,

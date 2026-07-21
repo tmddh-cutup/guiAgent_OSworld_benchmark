@@ -4,7 +4,8 @@ from typing import Any, Dict, List
 
 from ..config import AgentConfig
 from ..state import AgentState
-from ..utils.action_history import format_history_for_prompt, get_history_limit
+from ..utils.action_history import format_history_for_prompt
+from ..utils.history_policy import get_history_limits
 from ..utils.json_extract import extract_json
 from ..vlm.base import BaseVLM
 from ..prompts import OSWORLD_PLAN_STEPS_PROMPT
@@ -61,8 +62,13 @@ def plan_steps_osworld(cfg: AgentConfig, vlm: BaseVLM, state: AgentState) -> Dic
                 print("current goal:", steps[idx].get("goal", ""))
         return {}
 
-    history_n = get_history_limit(cfg, default=6)
-    action_history = format_history_for_prompt(state.get("action_history", []), history_n)
+    action_limit = get_history_limits(cfg, default_action=3).action
+    action_history = (
+        format_history_for_prompt(state.get("action_history", []), action_limit)
+        if action_limit > 0
+        else "[]"
+    )
+
     prompt = OSWORLD_PLAN_STEPS_PROMPT.format(
         task=state.get("task", ""),
         img_w=state.get("img_w", 0),
@@ -73,7 +79,7 @@ def plan_steps_osworld(cfg: AgentConfig, vlm: BaseVLM, state: AgentState) -> Dic
     if getattr(cfg, "verbose", False) or getattr(cfg, "verbose_agent", False):
         print("\n[PLAN_STEPS_OSWORLD] generating plan")
         print("reason:", "replan_requested" if needs_replan else "no_existing_plan")
-        print("history_n:", history_n)
+        print("action_history_n:", action_limit)
         print("action_history:", action_history)
 
     out = vlm.generate(
@@ -102,6 +108,7 @@ def plan_steps_osworld(cfg: AgentConfig, vlm: BaseVLM, state: AgentState) -> Dic
         "needs_replan": False,
         "need_replan": False,
         "done": False,
+        "agent_done": "False",
         "error": None,
         "last_plan_response": out,
     }

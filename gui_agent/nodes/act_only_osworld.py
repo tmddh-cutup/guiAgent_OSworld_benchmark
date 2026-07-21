@@ -6,7 +6,12 @@ from typing import Any, Dict, List
 
 from ..config import AgentConfig
 from ..state import AgentState
-from ..utils.action_history import append_action_history, format_history_for_prompt, get_history_limit
+from ..utils.action_history import append_action_history, format_history_for_prompt
+from ..utils.history_policy import (
+    get_history_limits,
+    trim_existing_screenshot_history,
+    trim_text_history,
+)
 from ..vlm.base import BaseVLM
 from ..osworld.qwen3_action_parser import parse_qwen3_tool_response
 from ..osworld.qwen3_tool_prompt import build_qwen3_act_only_messages, render_single_image_prompt
@@ -59,13 +64,28 @@ def act_only_osworld(cfg: AgentConfig, vlm: BaseVLM, state: AgentState) -> Dict[
     if state.get("done"):
         return {"done": True, "last_action": {"action": "done_task"}}
 
-    history_n = get_history_limit(cfg, default=4)
+    limits = get_history_limits(cfg, default_action=3)
     coordinate_type = str(getattr(cfg, "coordinate_type", "relative") or "relative")
     max_new_tokens = int(getattr(cfg, "actor_max_new_tokens", getattr(cfg, "max_tokens", 1500)) or 1500)
 
-    action_history_text = format_history_for_prompt(state.get("action_history", []), history_n)
-    previous_screenshots = _trim_existing_paths(state.get("screenshot_history", []), history_n)
-    previous_responses = _trim_text_list(state.get("response_history", []), history_n)
+    if limits.action > 0:
+        action_history_text = format_history_for_prompt(
+            state.get("action_history", []), limits.action
+        )
+    else:
+        action_history_text = "[]"
+    
+    previous_screenshots = trim_existing_screenshot_history(
+        state.get("screenshot_history", []), limits.screenshot
+    )
+    previous_responses = trim_text_history(
+        state.get("response_history", []), limits.response
+    )
+
+    # Qwen's message builder pairs screenshot and response histories. The
+    # effective multimodal turn count is therefore the smaller available pair,
+    # capped by the larger configured limit.
+    message_history_n = max(limits.screenshot, limits.response)
 
     messages = build_qwen3_act_only_messages(
         task=state.get("task", ""),
@@ -75,7 +95,7 @@ def act_only_osworld(cfg: AgentConfig, vlm: BaseVLM, state: AgentState) -> Dict[
         action_history=action_history_text,
         previous_screenshots=previous_screenshots,
         previous_responses=previous_responses,
-        history_n=history_n,
+        history_n=message_history_n,
         coordinate_type=coordinate_type,
     )
     fallback_prompt = render_single_image_prompt(
@@ -108,36 +128,59 @@ def act_only_osworld(cfg: AgentConfig, vlm: BaseVLM, state: AgentState) -> Dict[
         error = f"{type(exc).__name__}: {exc}"
         if os.environ.get("ACT_ONLY_RAISE_ON_ERROR", "0") == "1":
             raise
-        action = {"action": "wait", "seconds": 1.0, "note": "act_only_parse_or_generation_fallback"}
+        action = {
+            "action": "wait", 
+            "seconds": 1.0,
+            "note": "act_only_parse_or_generation_fallback",
+        }
         low_level_instruction = "wait after act-only generation/parsing failure"
 
     env_step = int(state.get("env_step", 0) or 0) + 1
-    new_history = append_action_history(
-        state.get("action_history", []),
-        env_step=env_step,
-        mode="act_only",
-        task=state.get("task", ""),
-        action=action,
-        observation=low_level_instruction,
-        limit=history_n,
-    )
+    if limits.action > 0:
+        new_history = append_action_history(
+            state.get("action_history", []),
+            env_step=env_step,
+            mode="act_only",
+            task=state.get("task", ""),
+            action=action,
+            observation=low_level_instruction,
+            limit=limits.action,
+        )
+    else:
+        new_history = []
 
     # Store screenshot/response history after the current prediction so the next
     # predict() call can reproduce the Qwen3-style multi-turn context.
-    new_screenshot_history = _trim_existing_paths(
+    new_screenshot_history = trim_existing_screenshot_history(
         previous_screenshots + [state["screenshot_path"]],
-        history_n,
+        limits.screenshot,
     )
-    new_response_history = _trim_text_list(previous_responses + [raw], history_n)
+    new_response_history = trim_text_history(
+        previous_responses + ([raw] if raw else []),
+        limits.response,
+    )
+
+    done = action.get("action") == "done_task"
 
     if getattr(cfg, "verbose", False) or getattr(cfg, "verbose_agent", False):
         print("\n[ACT_ONLY_OSWORLD]")
         print("prompt_style: qwen3_tool_call")
         print("coordinate_type:", coordinate_type)
         print("env_step(agent):", env_step)
-        print("action_history_n:", len(new_history))
-        print("screenshot_history_n:", len(new_screenshot_history))
-        print("response_history_n:", len(new_response_history))
+        print("action_history_n:", len(new_history), "/", limits.action)
+        print(
+            "screenshot_history_n:",
+            len(new_screenshot_history),
+            "/",
+            limits.screenshot,
+            "(+ current screenshot at inference)",
+        )
+        print(
+            "response_history_n:",
+            len(new_response_history),
+            "/",
+            limits.response,
+        )
         print("low_level_instruction:", low_level_instruction)
         print("action:", action)
         print("error:", error)
@@ -151,6 +194,7 @@ def act_only_osworld(cfg: AgentConfig, vlm: BaseVLM, state: AgentState) -> Dict[
         "screenshot_history": new_screenshot_history,
         "response_history": new_response_history,
         "env_step": env_step,
-        "done": action.get("action") == "done_task",
+        "done": done,
+        "agent_done": done,
         "error": error,
     }

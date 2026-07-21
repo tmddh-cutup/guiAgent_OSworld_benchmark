@@ -5,7 +5,9 @@ from typing import Any, Dict
 
 from ..config import AgentConfig
 from ..state import AgentState
-from ..utils.action_history import format_history_for_prompt, get_history_limit, update_last_history_review
+from ..utils.action_history import format_history_for_prompt, update_last_history_review
+from ..utils.history_policy import get_history_limits
+
 from ..utils.json_extract import extract_json
 from ..vlm.base import BaseVLM
 from ..prompts import OSWORLD_PLAN_STEP_REVIEW_PROMPT
@@ -41,21 +43,32 @@ def review_plan_step_osworld(cfg: AgentConfig, vlm: BaseVLM, state: AgentState) 
     steps = state.get("steps", [])
     idx = int(state.get("plan_step_idx", 0) or 0)
     if not isinstance(steps, list) or idx >= len(steps):
-        return {"done": True, "needs_review": False}
+        return {"done": True,
+                "agent_done": True,
+                "needs_review": False,
+                "last_action": {
+                    "action": "done_task",
+                    "note": "review_no_remaining_plan_step",
+                },
+        }
 
     last_action = state.get("last_action", {})
     if not isinstance(last_action, dict) or not last_action:
         return {"needs_review": False}
 
     if last_action.get("action") == "done_task":
-        return {"done": True, "needs_review": False}
+        return {"done": True, "agent_done": True, "needs_review": False}
 
     step = steps[idx]
     goal = str(step.get("goal", ""))
     expected_result = str(step.get("expected_result", goal))
-    history_n = get_history_limit(cfg, default=6)
-    action_history = format_history_for_prompt(state.get("action_history", []), history_n)
 
+    action_limit = get_history_limits(cfg, default_action=3).action
+    action_history = (
+        format_history_for_prompt(state.get("action_history", []), action_limit)
+        if action_limit > 0
+        else "[]"
+    )
     prompt = OSWORLD_PLAN_STEP_REVIEW_PROMPT.format(
         task=state.get("task", ""),
         plan_step_num=idx + 1,
@@ -75,6 +88,7 @@ def review_plan_step_osworld(cfg: AgentConfig, vlm: BaseVLM, state: AgentState) 
         print("expected:", expected_result)
         print("last_action:", last_action)
         print("has_before_after:", bool(state.get("prev_screenshot_path")) and bool(state.get("screenshot_path")))
+        print("action_history_n:", action_limit)
         print("action_history:", action_history)
 
     out = _call_review_vlm(
@@ -101,30 +115,37 @@ def review_plan_step_osworld(cfg: AgentConfig, vlm: BaseVLM, state: AgentState) 
         print("recovery_hint:", recovery_hint)
         print("override_action:", override_action)
 
-    new_history = update_last_history_review(
-        state.get("action_history", []),
-        review_status=status,
-        review_reason=reason,
-        review_ok=status in {"step_done", "task_done"},
-        limit=history_n,
-    )
+    if action_limit > 0:
+        new_history = update_last_history_review(
+            state.get("action_history", []),
+            review_status=status,
+            review_reason=reason,
+            review_ok=status in {"step_done", "task_done"},
+            limit=action_limit,
+        )
+    else:
+        new_history = []
 
     if status == "task_done":
         return {
             "done": True,
+            "agent_done": True,
             "needs_review": False,
             "last_action": {"action": "done_task", "note": "review_task_done"},
             "action_history": new_history,
             "step_fails": 0,
             "recovery_hint": "",
             "last_review_response": out,
+            "termination_reason": "review_task_done",
         }
 
     if status == "step_done":
         next_idx = idx + 1
-        update = {
+        is_task_done = next_idx >= len(steps)
+        update = Dict[str, Any] = {
             "plan_step_idx": next_idx,
-            "done": next_idx >= len(steps),
+            "done": is_task_done,
+            "agent_done": is_task_done,
             "needs_review": False,
             "action_history": new_history,
             "step_fails": 0,
@@ -132,8 +153,12 @@ def review_plan_step_osworld(cfg: AgentConfig, vlm: BaseVLM, state: AgentState) 
             "override_queue": [],
             "last_review_response": out,
         }
-        if next_idx >= len(steps):
-            update["last_action"] = {"action": "done_task", "note": "all_plan_steps_done"}
+        if is_task_done:
+            update["last_action"] = {
+                "action": "done_task",
+                "note": "all_plan_steps_done",
+            }
+            update["termination_reason"] = "all_plan_steps_done"
         return update
 
     # needs_retry / needs_recovery: keep the same plan_step_idx.
