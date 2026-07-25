@@ -73,8 +73,8 @@ def action_to_osworld_pyautogui(action: Dict[str, Any]) -> str:
         return f"pyautogui.sleep({seconds})"
 
     if act == "done_task":
-        # OSWorld evaluator decides actual task completion outside this agent.
-        return "pyautogui.sleep(1)"
+        # OSWorld control sentinel: stop the action loop and run evaluation
+        return "DONE"
 
     # Safe fallback for unknown model output.
     return "pyautogui.sleep(1)"
