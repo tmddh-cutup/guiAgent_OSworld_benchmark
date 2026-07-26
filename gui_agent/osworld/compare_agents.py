@@ -13,7 +13,6 @@ try:
     import numpy as np
 except Exception:  # pragma: no cover
     np = None
-
 from gui_agent.config import AgentConfig
 from gui_agent.graph_osworld_compare import (
     build_act_only_predict_graph,
@@ -32,7 +31,6 @@ def _get_arg(args: Any, name: str, default: Any = None) -> Any:
     """
     if args is None:
         return default
-
     if isinstance(args, dict):
         return args.get(name, default)
 
@@ -49,7 +47,6 @@ def _merge_args_kwargs(args: tuple[Any, ...], kwargs: Dict[str, Any]) -> SimpleN
     This helper normalizes both into one SimpleNamespace.
     """
     base: Dict[str, Any] = {}
-
     if args:
         first = args[0]
         if isinstance(first, dict):
@@ -63,7 +60,6 @@ def _merge_args_kwargs(args: tuple[Any, ...], kwargs: Dict[str, Any]) -> SimpleN
     base.update(kwargs)
     return SimpleNamespace(**base)
 
-
 def _ensure_tmp_dir(args: Any) -> str:
     tmp_dir = (
         _get_arg(args, "agent_tmp_dir", None)
@@ -72,7 +68,6 @@ def _ensure_tmp_dir(args: Any) -> str:
     )
     os.makedirs(tmp_dir, exist_ok=True)
     return tmp_dir
-
 
 def _to_bool(value: Any, default: bool = False) -> bool:
     if value is None:
@@ -92,7 +87,6 @@ def _to_int(value: Any, default: int) -> int:
     except Exception:
         return default
 
-
 def _to_float(value: Any, default: float) -> float:
     try:
         if value is None:
@@ -105,7 +99,6 @@ def _to_float(value: Any, default: float) -> float:
 def _obs_to_screenshot_path(obs: Any, tmp_dir: str) -> Tuple[str, int, int]:
     """
     Accept common OSWorld screenshot observation shapes and materialize to PNG.
-
     Supported shapes:
     - obs is a file path string
     - obs is PIL.Image.Image
@@ -120,7 +113,6 @@ def _obs_to_screenshot_path(obs: Any, tmp_dir: str) -> Tuple[str, int, int]:
             if key in obs and obs.get(key) is not None:
                 screenshot = obs.get(key)
                 break
-
     if isinstance(screenshot, str) and os.path.exists(screenshot):
         with Image.open(screenshot) as im:
             w, h = im.size
@@ -128,13 +120,12 @@ def _obs_to_screenshot_path(obs: Any, tmp_dir: str) -> Tuple[str, int, int]:
 
     if isinstance(screenshot, Image.Image):
         img = screenshot.convert("RGB")
-    
+
     elif isinstance(screenshot, (bytes, bytearray)):
         img = Image.open(BytesIO(screenshot)).convert("RGB")
 
     elif np is not None and isinstance(screenshot, np.ndarray):
         arr = screenshot
-
         if arr.ndim == 3 and arr.shape[2] == 4:
             arr = arr[:, :, :3]
 
@@ -148,7 +139,6 @@ def _obs_to_screenshot_path(obs: Any, tmp_dir: str) -> Tuple[str, int, int]:
             f"Unsupported OSWorld observation type: obs={type(obs)}, "
             f"screenshot={type(screenshot)}"
         )
-
     path = os.path.join(
         tmp_dir,
         f"osworld_{int(time.time() * 1000)}_{uuid.uuid4().hex[:8]}.png",
@@ -160,7 +150,6 @@ def _obs_to_screenshot_path(obs: Any, tmp_dir: str) -> Tuple[str, int, int]:
 def _build_cfg(args: Any) -> Any:
     """
     Build config object.
-
     Prefer AgentConfig.from_env() so existing project config remains valid.
     Then override with OSWorld CLI args.
     """
@@ -174,7 +163,6 @@ def _build_cfg(args: Any) -> Any:
         or _get_arg(args, "model", None)
         or "qwen3-vl"
     )
-
     model_backend = _get_arg(args, "model_backend", "qwen3vl")
     model_path = _get_arg(args, "model_path", "Qwen/Qwen3-VL-8B-Instruct")
     max_tokens = _to_int(_get_arg(args, "max_tokens", None), 1500)
@@ -182,7 +170,6 @@ def _build_cfg(args: Any) -> Any:
         _get_arg(args, "agent_tmp_dir", None)
         or os.path.join(".", "results", "_multi_gui_agent_tmp")
     )
-
     overrides = {
         "model": model_name,
         "model_name": model_name,
@@ -213,7 +200,6 @@ def _build_cfg(args: Any) -> Any:
         "planner_max_new_tokens": max_tokens,
         "reviewer_max_new_tokens": max_tokens,
     }
-
     for name, value in overrides.items():
         try:
             setattr(cfg, name, value)
@@ -230,7 +216,6 @@ def _initial_state() -> Dict[str, Any]:
         "screenshot_path": "",
         "img_w": 0,
         "img_h": 0,
-
         # OSWorld predict call counter and internal agent action counter.
         # env_step is the number of actions proposed by this agent, not OSWorld reward steps.
         "osworld_call": 0,
@@ -245,7 +230,6 @@ def _initial_state() -> Dict[str, Any]:
         "needs_replan": False,
         "need_replan": False,
         "step_fails": 0,
-
         # Common.
         "last_action": {},
         "action_history": [],
@@ -264,7 +248,6 @@ class _BaseGUIAgentOSWorld:
     def __init__(self, *args: Any, **kwargs: Any):
         self.args = _merge_args_kwargs(args, kwargs)
         self.cfg = _build_cfg(self.args)
-
         # OSWorld run.py may directly access these attributes.
         self.action_space = _get_arg(self.args, "action_space", "pyautogui")
         self.observation_type = _get_arg(self.args, "observation_type", "screenshot")
@@ -280,7 +263,6 @@ class _BaseGUIAgentOSWorld:
             "model_path",
             getattr(self.cfg, "model_path", "Qwen/Qwen3-VL-8B-Instruct"),
         )
-
         self.tmp_dir = _ensure_tmp_dir(self.args)
 
         self.vlm = load_vlm(self.model_backend, self.model_path)
@@ -293,11 +275,9 @@ class _BaseGUIAgentOSWorld:
     def reset(self, *args: Any, **kwargs: Any) -> None:
         self.call_count = 0
         self.state = _initial_state()
-
     def _update_observation(self, instruction: str, obs: Any) -> None:
         previous_screenshot_path = str(self.state.get("screenshot_path", "") or "")
         screenshot_path, img_w, img_h = _obs_to_screenshot_path(obs, self.tmp_dir)
-
         self.state.update(
             {
                 "task": instruction,
@@ -313,7 +293,6 @@ class _BaseGUIAgentOSWorld:
                 "agent_done": False,
             }
         )
-
     def _finalize_predict(self, out: Dict[str, Any]) -> Tuple[str, list[str]]:
         """
         Convert internal action dict into OSWorld pyautogui action string.
@@ -326,7 +305,6 @@ class _BaseGUIAgentOSWorld:
             self.state.update(out)
         else:
             self.state["error"] = f"Graph returned non-dict state: {type(out)}"
-
         action = self.state.get("last_action") or {"action": "wait", "seconds": 1}
 
         try:
@@ -337,7 +315,6 @@ class _BaseGUIAgentOSWorld:
             action = {"action": "wait", "seconds": 1}
             osworld_action = action_to_osworld_pyautogui(action)
             debug = action_debug_string(action)
-
         steps = self.state.get("steps", [])
         step_total = len(steps) if isinstance(steps, list) else 0
         plan_step_idx = int(self.state.get("plan_step_idx", 0) or 0)
@@ -345,21 +322,16 @@ class _BaseGUIAgentOSWorld:
         current_goal = ""
         if isinstance(steps, list) and 0 <= plan_step_idx < len(steps) and isinstance(steps[plan_step_idx], dict):
             current_goal = str(steps[plan_step_idx].get("goal", ""))
-
         print(
-            f"[{self.__class__.__name__}] mode={self.mode}, "
-            f"call={self.call_count}, "
+            f"[{self.__class__.__name__}] "
             f"env_step(agent)={self.state.get('env_step')}, "
             f"plan_step={plan_step_idx + 1 if step_total else 0}/{step_total}, "
             f"needs_review={self.state.get('needs_review')}, "
             f"needs_replan={self.state.get('needs_replan') or self.state.get('need_replan')}, "
-            f"action_history_n={len(self.state.get('action_history', []) or [])}, "
             f"current_goal={current_goal!r}, "
-            f"internal_action={action}, "
             f"osworld_action={osworld_action}, "
             f"error={self.state.get('error')}"
         )
-
         return debug, [osworld_action]
 
     def predict(self, instruction: str, obs: Any) -> Tuple[str, list[str]]:
@@ -372,11 +344,9 @@ class GUIAgentActOnlyOSWorld(_BaseGUIAgentOSWorld):
     def __init__(self, *args: Any, **kwargs: Any):
         super().__init__(*args, **kwargs)
         self.graph = build_act_only_predict_graph(self.cfg, self.vlm)
-
     def predict(self, instruction: str, obs: Any) -> Tuple[str, list[str]]:
         self.call_count += 1
         self._update_observation(instruction, obs)
-
         # act_only must not use plan/review state.
         self.state["steps"] = []
         self.state["plan_step_idx"] = 0
@@ -391,7 +361,6 @@ class GUIAgentActOnlyOSWorld(_BaseGUIAgentOSWorld):
             self.state,
             config={"recursion_limit": 50},
         )
-
         return self._finalize_predict(out)
 
 
@@ -406,11 +375,9 @@ class GUIAgentPlanActOSWorld(_BaseGUIAgentOSWorld):
             actor=self.vlm,
             reviewer=self.vlm,
         )
-
     def predict(self, instruction: str, obs: Any) -> Tuple[str, list[str]]:
         self.call_count += 1
         self._update_observation(instruction, obs)
-
         self.state.setdefault("steps", [])
         self.state.setdefault("plan_step_idx", 0)
         self.state.setdefault("step_fails", 0)
@@ -419,7 +386,6 @@ class GUIAgentPlanActOSWorld(_BaseGUIAgentOSWorld):
         self.state.setdefault("needs_review", bool(self.state.get("last_action")))
         self.state.setdefault("needs_replan", False)
         self.state.setdefault("need_replan", False)
-
         # OSWorld calls predict() after it has executed the previously returned action.
         # Therefore, from the second call onward, review the previous action before
         # producing the next action. This is what makes the loop Plan -> Act ->
@@ -429,7 +395,6 @@ class GUIAgentPlanActOSWorld(_BaseGUIAgentOSWorld):
             self.state["needs_review"] = True
         else:
             self.state["needs_review"] = False
-
         out = self.graph.invoke(
             self.state,
             config={"recursion_limit": 100},

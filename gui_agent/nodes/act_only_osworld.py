@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import os
-import traceback
 from typing import Any, Dict, List
 
 from ..config import AgentConfig
@@ -10,7 +9,6 @@ from ..utils.action_history import append_action_history, format_history_for_pro
 from ..vlm.base import BaseVLM
 from ..osworld.qwen3_action_parser import parse_qwen3_tool_response
 from ..osworld.qwen3_tool_prompt import build_qwen3_act_only_messages, render_single_image_prompt
-
 
 def _trim_text_list(value: Any, limit: int) -> List[str]:
     if not isinstance(value, list):
@@ -29,7 +27,6 @@ def _trim_existing_paths(value: Any, limit: int) -> List[str]:
         return cleaned
     return cleaned[-limit:]
 
-
 def _call_vlm_with_qwen3_messages(
     vlm: BaseVLM,
     *,
@@ -44,11 +41,9 @@ def _call_vlm_with_qwen3_messages(
     except (AttributeError, NotImplementedError):
         return vlm.generate(screenshot_path, fallback_prompt, max_new_tokens=max_new_tokens)
 
-
 def act_only_osworld(cfg: AgentConfig, vlm: BaseVLM, state: AgentState) -> Dict[str, Any]:
     """
     Qwen3-style true act-only node for OSWorld.
-
     Design constraints:
     - No planner, no reviewer, no plan_step_idx mutation.
     - One predict call produces exactly one executable GUI action.
@@ -58,15 +53,12 @@ def act_only_osworld(cfg: AgentConfig, vlm: BaseVLM, state: AgentState) -> Dict[
     """
     if state.get("done"):
         return {"done": True, "last_action": {"action": "done_task"}}
-
     history_n = get_history_limit(cfg, default=4)
     coordinate_type = str(getattr(cfg, "coordinate_type", "relative") or "relative")
     max_new_tokens = int(getattr(cfg, "actor_max_new_tokens", getattr(cfg, "max_tokens", 1500)) or 1500)
-
     action_history_text = format_history_for_prompt(state.get("action_history", []), history_n)
     previous_screenshots = _trim_existing_paths(state.get("screenshot_history", []), history_n)
     previous_responses = _trim_text_list(state.get("response_history", []), history_n)
-
     messages = build_qwen3_act_only_messages(
         task=state.get("task", ""),
         current_screenshot_path=state["screenshot_path"],
@@ -85,11 +77,9 @@ def act_only_osworld(cfg: AgentConfig, vlm: BaseVLM, state: AgentState) -> Dict[
         action_history=action_history_text,
         coordinate_type=coordinate_type,
     )
-
     raw = ""
     low_level_instruction = ""
     error = None
-
     try:
         raw = _call_vlm_with_qwen3_messages(
             vlm,
@@ -110,7 +100,6 @@ def act_only_osworld(cfg: AgentConfig, vlm: BaseVLM, state: AgentState) -> Dict[
             raise
         action = {"action": "wait", "seconds": 1.0, "note": "act_only_parse_or_generation_fallback"}
         low_level_instruction = "wait after act-only generation/parsing failure"
-
     env_step = int(state.get("env_step", 0) or 0) + 1
     new_history = append_action_history(
         state.get("action_history", []),
@@ -121,7 +110,6 @@ def act_only_osworld(cfg: AgentConfig, vlm: BaseVLM, state: AgentState) -> Dict[
         observation=low_level_instruction,
         limit=history_n,
     )
-
     # Store screenshot/response history after the current prediction so the next
     # predict() call can reproduce the Qwen3-style multi-turn context.
     new_screenshot_history = _trim_existing_paths(
@@ -129,21 +117,12 @@ def act_only_osworld(cfg: AgentConfig, vlm: BaseVLM, state: AgentState) -> Dict[
         history_n,
     )
     new_response_history = _trim_text_list(previous_responses + [raw], history_n)
-
     if getattr(cfg, "verbose", False) or getattr(cfg, "verbose_agent", False):
         print("\n[ACT_ONLY_OSWORLD]")
-        print("prompt_style: qwen3_tool_call")
-        print("coordinate_type:", coordinate_type)
         print("env_step(agent):", env_step)
-        print("action_history_n:", len(new_history))
-        print("screenshot_history_n:", len(new_screenshot_history))
-        print("response_history_n:", len(new_response_history))
         print("low_level_instruction:", low_level_instruction)
         print("action:", action)
         print("error:", error)
-        if error:
-            print(traceback.format_exc())
-
     return {
         "last_action": action,
         "last_response": raw,
