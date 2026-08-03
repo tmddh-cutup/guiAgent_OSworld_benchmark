@@ -6,11 +6,13 @@ from typing import Any, Dict, List
 
 from ..config import AgentConfig
 from ..state import AgentState
+from ..utils.action_history import append_action_history
 from ..vlm.base import BaseVLM
 from ..osworld.qwen3_action_parser import parse_qwen3_tool_response
-from ..osworld.qwen3_tool_prompt_no_history import (
-    build_qwen3_act_only_messages_no_history,
-    render_act_only_single_image_prompt_no_history,
+from ..osworld.qwen3_tool_prompt_only_action_history import (
+    build_qwen3_act_only_messages_action_history,
+    format_action_history_only,
+    render_act_only_single_image_prompt_action_history,
 )
 
 
@@ -33,26 +35,40 @@ def _call_vlm_with_qwen3_messages(
         )
 
 
+def _history_limit(cfg: AgentConfig, default: int = 3) -> int:
+    """Use the existing --history_n setting as the action-history window."""
+    try:
+        return max(0, int(getattr(cfg, "history_n", default)))
+    except (TypeError, ValueError):
+        return default
+
+
 def act_only_osworld(
     cfg: AgentConfig,
     vlm: BaseVLM,
     state: AgentState,
 ) -> Dict[str, Any]:
-    """True ACT-ONLY node with all explicit History inputs disabled.
+    """ACT-ONLY node that exposes only action history to the Qwen3 actor.
 
-    Preserved behavior:
-    - one predict call emits one executable GUI action;
-    - Qwen3 computer_use tool schema and parser;
-    - coordinate mode, deterministic generation, fallback wait, termination;
-    - no planner or reviewer.
+    Included at inference:
+    - current task;
+    - current screenshot;
+    - recent normalized executable actions.
 
-    Removed behavior:
-    - action_history prompt text;
-    - prior screenshot/assistant-response turns;
-    - all History accumulation/writes.
+    Excluded at inference:
+    - previous screenshots;
+    - previous raw VLM responses;
+    - low-level instruction/reasoning text;
+    - reviewer observations and results.
     """
     if state.get("done"):
         return {"done": True, "last_action": {"action": "done_task"}}
+
+    history_limit = _history_limit(cfg, default=3)
+    action_history_text = format_action_history_only(
+        state.get("action_history", []),
+        history_limit,
+    )
 
     coordinate_type = str(
         getattr(cfg, "coordinate_type", "relative") or "relative"
@@ -66,24 +82,25 @@ def act_only_osworld(
         or 1500
     )
 
-    messages = build_qwen3_act_only_messages_no_history(
+    messages = build_qwen3_act_only_messages_action_history(
         task=state.get("task", ""),
         current_screenshot_path=state["screenshot_path"],
         img_w=int(state.get("img_w", 0) or 0),
         img_h=int(state.get("img_h", 0) or 0),
+        action_history=action_history_text,
         coordinate_type=coordinate_type,
     )
-    fallback_prompt = render_act_only_single_image_prompt_no_history(
+    fallback_prompt = render_act_only_single_image_prompt_action_history(
         task=state.get("task", ""),
         img_w=int(state.get("img_w", 0) or 0),
         img_h=int(state.get("img_h", 0) or 0),
+        action_history=action_history_text,
         coordinate_type=coordinate_type,
     )
 
     raw = ""
     low_level_instruction = ""
     error = None
-
     try:
         raw = _call_vlm_with_qwen3_messages(
             vlm,
@@ -107,20 +124,31 @@ def act_only_osworld(
             "seconds": 1.0,
             "note": "act_only_parse_or_generation_fallback",
         }
-        low_level_instruction = (
-            "wait after act-only generation/parsing failure"
-        )
+        low_level_instruction = "wait after act-only generation/parsing failure"
 
     env_step = int(state.get("env_step", 0) or 0) + 1
+    if history_limit > 0:
+        # Deliberately omit task, observation, raw response, and review fields.
+        new_history = append_action_history(
+            state.get("action_history", []),
+            record={"env_step": env_step, "action": action},
+            limit=history_limit,
+        )
+    else:
+        new_history = []
 
+    done = action.get("action") == "done_task"
     if getattr(cfg, "verbose", False) or getattr(
         cfg, "verbose_agent", False
     ):
-        print("\n[ACT_ONLY_OSWORLD_NO_HISTORY]")
+        print("\n[ACT_ONLY_OSWORLD_ACTION_HISTORY_ONLY]")
         print("prompt_style: qwen3_tool_call")
-        print("history_enabled: False")
+        print("history_enabled: action_only")
         print("coordinate_type:", coordinate_type)
         print("env_step(agent):", env_step)
+        print("action_history_n:", len(new_history), "/", history_limit)
+        print("screenshot_history_enabled: False")
+        print("response_history_enabled: False")
         print("low_level_instruction:", low_level_instruction)
         print("action:", action)
         print("error:", error)
@@ -130,7 +158,8 @@ def act_only_osworld(
     return {
         "last_action": action,
         "last_response": raw,
+        "action_history": new_history,
         "env_step": env_step,
-        "done": action.get("action") == "done_task",
+        "done": done,
         "error": error,
     }
